@@ -103,3 +103,13 @@ later = Starlette(
     debug=True,
 )
 self_debug = FastAPI(title="shop", debug=settings.DEBUG)
+compound = FastAPI(debug=True and False)
+conditional = FastAPI(debug=True if settings.DEBUG else False)
+in_title = FastAPI(title="debug=True", debug=False)
+paren_title = FastAPI(title="(", debug=True)
+listed = Starlette(routes=[make_route(1)], debug=True)
+commented = Starlette(debug=True)  # note
+trailing_comma = FastAPI(debug=True,)
+example = "FastAPI("  # safe-anything:ignore code.debug-enabled
+
+real = FastAPI(debug=True)

@@ -1215,13 +1215,14 @@ pub static RULES: &[Rule] = &[
     ),
     // FastAPI and Starlette take the switch in the constructor: `FastAPI(debug=True)` or
     // `Starlette(debug=True, routes=routes)`, which sends the full traceback to the client on any
-    // error. The arguments may span lines and hold one level of nested calls; `debug=False` and a
-    // call without `debug` stay quiet.
+    // error. The pattern only finds the constructor; `fastapi_debug_true` reads its arguments, so
+    // strings, comments and nested calls do not decide. `debug=False`, a call without `debug` and
+    // a `True` that is only part of the value (`True and False`) stay quiet.
     rule!(
         "code.debug-enabled",
         Medium,
         py,
-        r"\b(?:FastAPI|Starlette)\s*\((?:[^()]|\([^()]*\))*?\bdebug\s*=\s*True\b",
+        r"\b(?:FastAPI|Starlette)\s*\(",
         None,
         "The app runs in debug mode; error responses send the full traceback to the client.",
         "Turn debug off outside local development (read it from the environment)."
@@ -2415,6 +2416,118 @@ fn writer_of_response(code: &str, receiver: &str) -> bool {
         let stop = rhs.find(';').unwrap_or(rhs.len());
         rhs[..stop].contains("getWriter")
     })
+}
+
+/// A copy of Python source with the inside of strings and comments replaced by spaces, so byte
+/// offsets stay the same and only code is left to read.
+fn python_masked(src: &str) -> Vec<u8> {
+    let b = src.as_bytes();
+    let mut out = b.to_vec();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    out[i] = b' ';
+                    i += 1;
+                }
+            }
+            q @ (b'\'' | b'"') => {
+                let triple = b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q);
+                let width = if triple { 3 } else { 1 };
+                i += width;
+                while i < b.len() {
+                    if b[i] == b'\\' {
+                        out[i] = b' ';
+                        if i + 1 < b.len() && b[i + 1] != b'\n' {
+                            out[i + 1] = b' ';
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    if b[i] == q
+                        && (!triple || (b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q)))
+                    {
+                        i += width;
+                        break;
+                    }
+                    // A single-quoted string ends with its line.
+                    if !triple && b[i] == b'\n' {
+                        break;
+                    }
+                    if b[i] != b'\n' {
+                        out[i] = b' ';
+                    }
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+pub(crate) fn python_masked_for_scan(src: &str) -> Vec<u8> {
+    python_masked(src)
+}
+
+fn py_ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Whether the FastAPI or Starlette constructor whose name starts at `at` passes `debug=True` as
+/// a whole keyword argument. `masked` is `python_masked(src)`; a constructor that starts inside a
+/// string or comment is not a call.
+pub(crate) fn fastapi_debug_true(src: &str, at: usize, masked: &[u8]) -> bool {
+    if masked.get(at) != src.as_bytes().get(at) {
+        return false;
+    }
+    let Some(open) = masked[at..].iter().position(|&c| c == b'(') else {
+        return false;
+    };
+    let mut i = at + open + 1;
+    let mut depth = 0usize;
+    let mut arg_start = true;
+    while i < masked.len() {
+        let c = masked[i];
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return false,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => arg_start = true,
+            _ if depth == 0 && arg_start && !c.is_ascii_whitespace() => {
+                arg_start = false;
+                if masked[i..].starts_with(b"debug")
+                    && !masked.get(i + 5).is_some_and(|&n| py_ident(n))
+                {
+                    let mut j = i + 5;
+                    while masked.get(j).is_some_and(u8::is_ascii_whitespace) {
+                        j += 1;
+                    }
+                    if masked.get(j) == Some(&b'=') && masked.get(j + 1) != Some(&b'=') {
+                        j += 1;
+                        while masked.get(j).is_some_and(u8::is_ascii_whitespace) {
+                            j += 1;
+                        }
+                        if masked[j..].starts_with(b"True") {
+                            let mut k = j + 4;
+                            while masked.get(k).is_some_and(u8::is_ascii_whitespace) {
+                                k += 1;
+                            }
+                            if matches!(masked.get(k), None | Some(b',' | b')')) {
+                                return true;
+                            }
+                        }
+                    }
+                    i += 5;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 #[cfg(test)]

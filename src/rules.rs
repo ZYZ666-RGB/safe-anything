@@ -1194,6 +1194,7 @@ pub fn check(file: &FileInfo, src: &str, include_tests: bool) -> Vec<Finding> {
     let mut redactions: HashMap<usize, LineRedactions> = HashMap::new();
     let mut html_comments: Option<Vec<(usize, usize)>> = None;
     let mut java_file = code::JavaFile::default();
+    let mut python_masked: Option<Vec<u8>> = None;
     for c in RULES.iter() {
         if !(c.rule.files)(file) {
             continue;
@@ -1379,6 +1380,18 @@ pub fn check(file: &FileInfo, src: &str, include_tests: bool) -> Vec<Finding> {
                     c.rule.id,
                     &mut java_file,
                 ) {
+                    continue;
+                }
+            }
+            // FastAPI / Starlette debug: the pattern only finds the constructor, and its
+            // arguments decide here. A constructor inside a string or comment is skipped and the
+            // search goes on from just after it, so a later real call is still read.
+            if c.rule.id == "code.debug-enabled"
+                && c.rule.pattern == r"\b(?:FastAPI|Starlette)\s*\("
+            {
+                let masked = python_masked.get_or_insert_with(|| code::python_masked_for_scan(src));
+                if !code::fastapi_debug_true(src, at, masked) {
+                    pos = next_after_start;
                     continue;
                 }
             }

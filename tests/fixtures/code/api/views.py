@@ -93,3 +93,13 @@ obj = pickle.Unpickler(io.BytesIO(request.data)).load()
 blob = dill.dumps(job)
 text = jsonpickle.encode(cart)
 safe = json.loads(request.data)
+app = FastAPI(debug=True)
+api = Starlette(debug=True, routes=routes)
+quiet = FastAPI(debug=False)
+also = FastAPI(title="shop")
+later = Starlette(
+    routes=routes,
+    middleware=make_middleware(),
+    debug=True,
+)
+self_debug = FastAPI(title="shop", debug=settings.DEBUG)

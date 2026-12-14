@@ -1213,6 +1213,19 @@ pub static RULES: &[Rule] = &[
         "The app runs in debug mode; the debugger can run code and leaks internals.",
         "Turn debug off outside local development (read it from the environment)."
     ),
+    // FastAPI and Starlette take the switch in the constructor: `FastAPI(debug=True)` or
+    // `Starlette(debug=True, routes=routes)`, which sends the full traceback to the client on any
+    // error. The arguments may span lines and hold one level of nested calls; `debug=False` and a
+    // call without `debug` stay quiet.
+    rule!(
+        "code.debug-enabled",
+        Medium,
+        py,
+        r"\b(?:FastAPI|Starlette)\s*\((?:[^()]|\([^()]*\))*?\bdebug\s*=\s*True\b",
+        None,
+        "The app runs in debug mode; error responses send the full traceback to the client.",
+        "Turn debug off outside local development (read it from the environment)."
+    ),
     rule!(
         "code.debug-enabled",
         Medium,
